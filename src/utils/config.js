@@ -2,6 +2,25 @@ const core = require('@actions/core');
 const fs = require('fs');
 const path = require('path');
 
+const SUPPORTED_LANGUAGES = new Set(['en', 'zh-cn']);
+const SUPPORTED_AI_API_TYPES = new Set(['chat-completions', 'responses']);
+
+function normalizeLanguage(language) {
+  return language?.trim().toLowerCase() === 'zh-cn' ? 'zh-CN' : 'en';
+}
+
+function applyLocale(config, requestedLanguage) {
+  const language = normalizeLanguage(requestedLanguage);
+  const localePath = path.join(__dirname, '..', '..', 'locales', `${language}.json`);
+  const locale = JSON.parse(fs.readFileSync(localePath, 'utf8'));
+
+  config.responses = { ...config.responses, ...locale.responses };
+  config.locale = locale;
+  config.defaults.language = language;
+
+  return language;
+}
+
 /**
  * 验证配置完整性
  * @param {Object} config 配置对象
@@ -68,10 +87,21 @@ function parseInputs(config) {
   const aiModel = core.getInput('ai-model') || process.env.INPUT_AI_MODEL || config.defaults.ai_model;
   const labelsInput = core.getInput('labels') || process.env.INPUT_LABELS || config.defaults.labels;
   const blacklistUsersInput = core.getInput('blacklist') || process.env.INPUT_BLACKLIST || '';
+  const requestedLanguage = core.getInput('language') || process.env.INPUT_LANGUAGE || config.defaults.language;
+  const language = applyLocale(config, requestedLanguage);
+
+  if (!SUPPORTED_LANGUAGES.has(requestedLanguage.trim().toLowerCase())) {
+    core.warning(`Unsupported language "${requestedLanguage}"; falling back to English.`);
+  }
   
   // 获取自定义AI配置参数
   const customBaseUrl = core.getInput('ai-base-url') || process.env.INPUT_AI_BASE_URL || '';
   const customApiKey = core.getInput('ai-api-key') || process.env.INPUT_AI_API_KEY || '';
+  const aiApiType = (core.getInput('ai-api-type') || process.env.INPUT_AI_API_TYPE || config.defaults.ai_api_type).trim().toLowerCase();
+
+  if (!SUPPORTED_AI_API_TYPES.has(aiApiType)) {
+    throw new Error(`Unsupported AI API type: ${aiApiType}`);
+  }
   
   // 解析黑名单用户列表
   const blacklistUsers = blacklistUsersInput
@@ -95,6 +125,7 @@ function parseInputs(config) {
   config.ai_settings.analyze_file_changes = analyzeFileChanges;
   config.ai_settings.max_files_to_analyze = maxFilesToAnalyze;
   config.ai_settings.max_patch_lines_per_file = maxPatchLinesPerFile;
+  config.ai_settings.api_type = aiApiType;
   
   // 解析标签列表
   const labelsList = labelsInput.split(',').map(label => label.trim()).filter(label => label.length > 0);
@@ -104,12 +135,14 @@ function parseInputs(config) {
     aiModel,
     labelsList,
     blacklistUsers,
+    language,
     analyzeFileChanges,
     analysisDepth,
     maxFilesToAnalyze,
     maxPatchLinesPerFile,
     customBaseUrl,
     customApiKey,
+    aiApiType,
     config
   };
 }
@@ -117,5 +150,7 @@ function parseInputs(config) {
 module.exports = {
   loadConfig,
   parseInputs,
-  validateConfig
+  validateConfig,
+  applyLocale,
+  normalizeLanguage
 };
